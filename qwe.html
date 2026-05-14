@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>D5 Style 3D Viewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0d0f12; color: #d1d5db; font-family: 'Inter', sans-serif; touch-action: none; }
+        
+        /* Layout Grid */
+        #app-container { display: grid; grid-template-columns: 280px 1fr 300px; grid-template-rows: 48px 1fr; width: 100vw; height: 100vh; position: relative; }
+        @media (max-width: 768px) {
+            #app-container { grid-template-columns: 0px 1fr 0px; } /* Hide sidebars on mobile initially */
+        }
+        
+        /* Canvas Area */
+        #viewport { grid-column: 2; grid-row: 2; position: relative; width: 100%; height: 100%; overflow: hidden; background-color: #000; }
+        #canvas-container { width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+        
+        /* UI Panels */
+        .panel { background-color: #121519; border: 1px solid #2a2e35; z-index: 10; display: flex; flex-direction: column; }
+        .panel-header { padding: 10px 15px; border-bottom: 1px solid #2a2e35; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+        .panel-content { padding: 15px; flex-grow: 1; overflow-y: auto; }
+        
+        /* Top Bar */
+        #top-bar { grid-column: 1 / -1; grid-row: 1; background-color: #1a1e24; border-bottom: 1px solid #2a2e35; display: flex; justify-content: center; align-items: center; z-index: 20; }
+        .toolbar-group { display: flex; gap: 4px; padding: 4px; background: #0d0f12; border-radius: 6px; border: 1px solid #2a2e35; }
+        .btn-icon { width: 32px; height: 32px; display: flex; justify-content: center; align-items: center; border-radius: 4px; cursor: pointer; color: #8b949e; transition: all 0.2s; }
+        .btn-icon:hover { background-color: #2a2e35; color: #fff; }
+        .btn-icon.active { background-color: #2f81f7; color: #fff; }
+        
+        /* Left Panel (Object List) */
+        #left-panel { grid-column: 1; grid-row: 2; }
+        .list-item { padding: 8px 12px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 0.85rem; margin-bottom: 4px; transition: background 0.2s; }
+        .list-item:hover { background-color: #2a2e35; }
+        .list-item.selected { background-color: rgba(47, 129, 247, 0.2); border: 1px solid #2f81f7; color: #fff; }
+        
+        /* Right Panel (Properties) */
+        #right-panel { grid-column: 3; grid-row: 2; border-left: 1px solid #2a2e35; }
+        .prop-group { margin-bottom: 16px; border-bottom: 1px dashed #2a2e35; padding-bottom: 16px; }
+        .prop-label { font-size: 0.75rem; color: #8b949e; margin-bottom: 6px; display: block; }
+        .prop-input-row { display: flex; gap: 8px; margin-bottom: 8px; }
+        .prop-input-wrapper { display: flex; align-items: center; background: #0d0f12; border: 1px solid #2a2e35; border-radius: 4px; overflow: hidden; flex: 1; }
+        .prop-axis { font-size: 0.7rem; color: #8b949e; padding: 0 6px; border-right: 1px solid #2a2e35; background: #1a1e24; }
+        .prop-input { width: 100%; background: transparent; border: none; color: #fff; padding: 4px 6px; font-size: 0.8rem; text-align: right; outline: none; }
+        .prop-input:focus { background: rgba(47, 129, 247, 0.1); }
+        
+        /* Overlays */
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; background: white; border-radius: 50%; transform: translate(-50%, -50%); display: none; mix-blend-mode: difference; z-index: 10; pointer-events: none; }
+        #instructions { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.6); color: #fff; padding: 10px 20px; border-radius: 8px; text-align: center; font-size: 0.85rem; pointer-events: none; z-index: 10; border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(4px); }
+        
+        /* Upload Button styling in list */
+        .btn-upload { display: block; width: 100%; padding: 10px; background-color: #2f81f7; color: white; text-align: center; border-radius: 6px; cursor: pointer; font-size: 0.85rem; font-weight: 500; transition: background 0.2s; margin-bottom: 15px; border: none; }
+        .btn-upload:hover { background-color: #1d6aeb; }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #0d0f12; }
+        ::-webkit-scrollbar-thumb { background: #2a2e35; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #4a4e55; }
+        
+        /* Loading */
+        #loading-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #0d0f12; z-index: 100; display: flex; flex-direction: column; justify-content: center; align-items: center; color: white; transition: opacity 0.3s; }
+        .spinner { width: 30px; height: 30px; border: 3px solid #2a2e35; border-top: 3px solid #2f81f7; border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        /* Hide UI helper */
+        .ui-hidden { display: none !important; }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="loading-screen">
+        <div class="spinner mb-3"></div>
+        <div id="loading-text" class="text-sm">초기화 중...</div>
+    </div>
+
+    <div id="app-container">
+        <!-- Top Toolbar (D5 Style) -->
+        <div id="top-bar">
+            <!-- Mode selection -->
+            <div class="toolbar-group mr-4">
+                <div class="btn-icon active" id="btn-mode-select" title="선택 및 편집 모드 (ESC)">
+                    <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
+                </div>
+                <div class="btn-icon" id="btn-mode-walk" title="아바타 조종 모드 (걷기)">
+                    <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                </div>
+            </div>
+
+            <!-- Transform tools -->
+            <div class="toolbar-group mr-4" id="transform-tools">
+                <div class="btn-icon active" id="btn-tool-translate" title="이동 (T)">
+                    <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                </div>
+                <div class="btn-icon" id="btn-tool-rotate" title="회전 (R)">
+                    <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                </div>
+                <div class="btn-icon" id="btn-tool-scale" title="스케일 (S)">
+                    <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"></path></svg>
+                </div>
+            </div>
+            
+            <!-- Camera Views -->
+            <div class="toolbar-group mr-4">
+                <button class="btn-icon text-xs px-2 w-auto active" id="btn-cam-3rd" title="3인칭 시점">3인칭</button>
+                <button class="btn-icon text-xs px-2 w-auto" id="btn-cam-1st" title="1인칭 시점">1인칭</button>
+            </div>
+
+            <!-- Fly Mode Toggle -->
+            <div class="toolbar-group">
+                <button class="btn-icon text-xs px-2 w-auto" id="btn-cam-fly" title="충돌 및 중력 무시">플라이: OFF</button>
+            </div>
+        </div>
+
+        <div id="left-panel" class="panel">
+            <div class="panel-header">
+                <span>Object List</span>
+                <span class="text-gray-500 hover:text-white cursor-pointer">+</span>
+            </div>
+            <div class="panel-content">
+                <label class="btn-upload">
+                    <span>+ Import GLB Model</span>
+                    <input type="file" id="glb-upload" accept=".glb,.gltf" class="hidden">
+                </label>
+                
+                <div class="text-xs text-gray-500 mb-2 mt-4 font-semibold uppercase tracking-wider">Scene Objects</div>
+                <div id="object-list-container">
+                    <!-- List items generated dynamically -->
+                </div>
+            </div>
+        </div>
+
+        <div id="right-panel" class="panel">
+            <div class="panel-header">
+                <span>Inspector</span>
+            </div>
+            <div class="panel-content" id="inspector-content">
+                <div class="text-center text-gray-500 text-sm mt-10" id="empty-inspector">
+                    오브젝트를 선택하세요.
+                </div>
+                
+                <div id="properties-form" style="display: none;">
+                    <div class="font-semibold text-white mb-4 pb-2 border-b border-gray-700" id="prop-name">Object Name</div>
+                    
+                    <div class="prop-group">
+                        <span class="prop-label">Location</span>
+                        <div class="prop-input-row">
+                            <div class="prop-input-wrapper"><span class="prop-axis">X</span><input type="number" step="0.1" class="prop-input" id="pos-x"></div>
+                            <div class="prop-input-wrapper"><span class="prop-axis">Y</span><input type="number" step="0.1" class="prop-input" id="pos-y"></div>
+                            <div class="prop-input-wrapper"><span class="prop-axis">Z</span><input type="number" step="0.1" class="prop-input" id="pos-z"></div>
+                        </div>
+                    </div>
+
+                    <div class="prop-group">
+                        <span class="prop-label">Rotation (Degrees)</span>
+                        <div class="prop-input-row">
+                            <div class="prop-input-wrapper"><span class="prop-axis">X</span><input type="number" step="1" class="prop-input" id="rot-x"></div>
+                            <div class="prop-input-wrapper"><span class="prop-axis">Y</span><input type="number" step="1" class="prop-input" id="rot-y"></div>
+                            <div class="prop-input-wrapper"><span class="prop-axis">Z</span><input type="number" step="1" class="prop-input" id="rot-z"></div>
+                        </div>
+                    </div>
+
+                    <div class="prop-group border-none">
+                        <span class="prop-label">Scale</span>
+                        <div class="prop-input-row">
+                            <div class="prop-input-wrapper"><span class="prop-axis">X</span><input type="number" step="0.1" class="prop-input" id="scl-x"></div>
+                            <div class="prop-input-wrapper"><span class="prop-axis">Y</span><input type="number" step="0.1" class="prop-input" id="scl-y"></div>
+                            <div class="prop-input-wrapper"><span class="prop-axis">Z</span><input type="number" step="0.1" class="prop-input" id="scl-z"></div>
+                        </div>
+                        <label class="flex items-center gap-2 text-xs text-gray-400 mt-2 cursor-pointer">
+                            <input type="checkbox" id="scl-lock" checked class="accent-blue-500"> Lock Aspect Ratio
+                        </label>
+                    </div>
+                    
+                    <div class="mt-4 pt-4 border-t border-gray-700">
+                        <button id="btn-delete-obj" class="w-full py-2 text-red-400 hover:bg-red-900/30 border border-red-900/50 rounded transition text-sm">
+                            Delete Object
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="viewport">
+            <div id="canvas-container"></div>
+            <div id="crosshair"></div>
+            
+            <div id="instructions">
+                <span id="inst-edit"><b>[편집 모드]</b> 좌클릭: 선택 | 우클릭 드래그: 카메라 회전 | 휠: 줌</span>
+                <span id="inst-play" style="display:none;"><b>[조종 모드]</b> 화면 클릭: 마우스 잠금 | WASD: 이동 | 우클릭: 궤도 회전 | ESC: 편집 모드로</span>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { TransformControls } from 'three/addons/controls/TransformControls.js';
+
+        // --- Core Variables ---
+        let scene, camera, renderer, clock;
+        let mixer, playerModel, playerContainer;
+        
+        // --- System State ---
+        // Modes: 'edit' (select, transform, orbit camera) or 'play' (wasd movement, lock pointer)
+        let appMode = 'edit'; 
+        // Play Modes: '3rd', '1st'
+        let playCamMode = '3rd'; 
+        let isFlyMode = false;
+        
+        // --- Object Management ---
+        const importedObjects = []; // Array of objects loaded by user
+        let selectedObject = null;
+        let objectIdCounter = 1;
+        
+        // --- Controls ---
+        let orbitControls; // For edit mode camera
+        let transformControls; // For manipulating objects
+        let raycaster, mouse;
+        
+        // --- Play Mode Physics & Movement ---
+        const playerVelocity = new THREE.Vector3();
+        const collidableObjects = []; // Floor + imported objects
+        let isGrounded = true;
+        const keys = { w: false, a: false, s: false, d: false, shift: false, space: false, c: false };
+        
+        // --- Play Mode Camera ---
+        let yaw = 0; 
+        let pitch = 0; 
+        let playOrbitYaw = 0;
+        let playOrbitPitch = 0;
+        let isPointerLocked = false;
+        let isRightMouseDownPlay = false;
+
+        // --- Animations ---
+        const actions = {};
+        let activeAction;
+
+        // --- DOM Elements ---
+        const dom = {
+            loading: document.getElementById('loading-screen'),
+            loadingText: document.getElementById('loading-text'),
+            container: document.getElementById('canvas-container'),
+            crosshair: document.getElementById('crosshair'),
+            objList: document.getElementById('object-list-container'),
+            inspectorForm: document.getElementById('properties-form'),
+            inspectorEmpty: document.getElementById('empty-inspector'),
+            propName: document.getElementById('prop-name'),
+            // Inputs
+            px: document.getElementById('pos-x'), py: document.getElementById('pos-y'), pz: document.getElementById('pos-z'),
+            rx: document.getElementById('rot-x'), ry: document.getElementById('rot-y'), rz: document.getElementById('rot-z'),
+            sx: document.getElementById('scl-x'), sy: document.getElementById('scl-y'), sz: document.getElementById('scl-z'),
+            lockScl: document.getElementById('scl-lock'),
+            // Toolbar
+            btnModeEdit: document.getElementById('btn-mode-select'),
+            btnModePlay: document.getElementById('btn-mode-walk'),
+            btnT: document.getElementById('btn-tool-translate'),
+            btnR: document.getElementById('btn-tool-rotate'),
+            btnS: document.getElementById('btn-tool-scale'),
+            btn3rd: document.getElementById('btn-cam-3rd'),
+            btn1st: document.getElementById('btn-cam-1st'),
+            btnFly: document.getElementById('btn-cam-fly'),
+            instEdit: document.getElementById('inst-edit'),
+            instPlay: document.getElementById('inst-play')
+        };
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xa0b0c0); // D5-like sky color
+            scene.fog = new THREE.FogExp2(0xa0b0c0, 0.005);
+            clock = new THREE.Clock();
+
+            // Camera setup
+            camera = new THREE.PerspectiveCamera(60, dom.container.clientWidth / dom.container.clientHeight, 0.1, 1000);
+            
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(dom.container.clientWidth, dom.container.clientHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.0;
+            dom.container.appendChild(renderer.domElement);
+
+            // Lighting (High quality D5 style)
+            const ambient = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambient);
+            
+            const dirLight = new THREE.DirectionalLight(0xfff5e6, 2.0); // Warm sun
+            dirLight.position.set(50, 100, -50);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 4096;
+            dirLight.shadow.mapSize.height = 4096;
+            dirLight.shadow.camera.near = 10;
+            dirLight.shadow.camera.far = 300;
+            const d = 100;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0005;
+            scene.add(dirLight);
+
+            // Environment Ground
+            const gridHelper = new THREE.GridHelper(200, 100, 0x444444, 0x222222);
+            gridHelper.position.y = 0.01;
+            scene.add(gridHelper);
+
+            const groundGeo = new THREE.PlaneGeometry(500, 500);
+            const groundMat = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.9, metalness: 0.1 });
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            ground.name = "Ground";
+            scene.add(ground);
+            collidableObjects.push(ground);
+
+            // Base objects group
+            playerContainer = new THREE.Group();
+            scene.add(playerContainer);
+
+            // Setup Controls
+            setupEditControls();
+            setupInputListeners();
+            setupUI();
+
+            // Load Avatar
+            loadAvatar();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function setupEditControls() {
+            // Edit Mode Camera
+            orbitControls = new OrbitControls(camera, renderer.domElement);
+            orbitControls.enableDamping = true;
+            orbitControls.dampingFactor = 0.05;
+            orbitControls.maxPolarAngle = Math.PI / 2 + 0.1; // allow slightly below ground
+            
+            // Initial Camera Position
+            camera.position.set(10, 8, 15);
+            orbitControls.target.set(0, 2, 0);
+
+            // Transform Controls
+            transformControls = new TransformControls(camera, renderer.domElement);
+            transformControls.addEventListener('dragging-changed', function (event) {
+                orbitControls.enabled = !event.value;
+            });
+            transformControls.addEventListener('change', updateInspectorFromObject);
+            scene.add(transformControls);
+
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            // Click to select
+            dom.container.addEventListener('pointerdown', onPointerDown);
+        }
+
+        function loadAvatar() {
+            dom.loadingText.innerText = "Loading Avatar...";
+            const loader = new GLTFLoader();
+            const url = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/models/gltf/RobotExpressive/RobotExpressive.glb';
+
+            loader.load(url, (gltf) => {
+                playerModel = gltf.scene;
+                playerModel.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }});
+                playerModel.scale.set(0.5, 0.5, 0.5);
+                playerModel.rotation.y = Math.PI;
+                playerContainer.add(playerModel);
+                playerContainer.position.set(0, 0, 0); // Start at origin
+
+                mixer = new THREE.AnimationMixer(playerModel);
+                const anims = gltf.animations;
+                if(THREE.AnimationClip.findByName(anims, 'Idle')) actions['Idle'] = mixer.clipAction(THREE.AnimationClip.findByName(anims, 'Idle'));
+                if(THREE.AnimationClip.findByName(anims, 'Walking')) actions['Walk'] = mixer.clipAction(THREE.AnimationClip.findByName(anims, 'Walking'));
+                if(THREE.AnimationClip.findByName(anims, 'Running')) actions['Run'] = mixer.clipAction(THREE.AnimationClip.findByName(anims, 'Running'));
+                
+                activeAction = actions['Idle'];
+                if(activeAction) activeAction.play();
+
+                // Add Avatar to list as uneditable (or special) item
+                addToList(playerContainer, "Avatar (Player)", true);
+
+                setTimeout(() => { dom.loading.style.opacity = '0'; setTimeout(()=>dom.loading.style.display='none',300); }, 500);
+            });
+        }
+
+        document.getElementById('glb-upload').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            dom.loading.style.display = 'flex';
+            dom.loading.style.opacity = '1';
+            dom.loadingText.innerText = "Importing Model...";
+
+            const url = URL.createObjectURL(file);
+            const loader = new GLTFLoader();
+            
+            loader.load(url, (gltf) => {
+                const model = gltf.scene;
+                
+                // Process meshes
+                model.traverse((child) => {
+                    if (child.isMesh) {
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                        // For raycaster precision, you might want to compute bounds here
+                    }
+                });
+                
+                // Add metadata for our system
+                model.userData.id = `obj_${objectIdCounter++}`;
+                model.userData.name = file.name;
+                model.userData.isImported = true;
+                
+                // Place it in front of camera target in edit mode
+                if (appMode === 'edit') {
+                    model.position.copy(orbitControls.target);
+                    model.position.y = 0; // Snap to ground roughly
+                } else {
+                    // Place in front of player
+                    const offset = new THREE.Vector3(0, 0, -3).applyEuler(new THREE.Euler(0, yaw, 0));
+                    model.position.copy(playerContainer.position).add(offset);
+                }
+
+                scene.add(model);
+                importedObjects.push(model);
+                collidableObjects.push(model);
+                
+                addToList(model, model.userData.name);
+                selectObject(model); // Auto select
+
+                setTimeout(() => { dom.loading.style.opacity = '0'; setTimeout(()=>dom.loading.style.display='none',300); }, 300);
+            }, undefined, (error) => {
+                console.error(error);
+                dom.loadingText.innerText = "Error loading file.";
+                setTimeout(() => { dom.loading.style.opacity = '0'; setTimeout(()=>dom.loading.style.display='none',300); }, 1500);
+            });
+        });
+
+        function onPointerDown(event) {
+            if (appMode !== 'edit') return;
+            if (event.button !== 0) return; // Only left click selects
+            
+            // Prevent selection if clicking on transform controls
+            if (transformControls.dragging) return;
+
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+
+            // Intersect imported objects
+            const intersects = raycaster.intersectObjects(importedObjects, true);
+
+            if (intersects.length > 0) {
+                // Find root object (the one we added to scene)
+                let object = intersects[0].object;
+                while (object.parent && object.parent.type !== 'Scene' && !object.userData.isImported) {
+                    object = object.parent;
+                }
+                selectObject(object);
+            } else {
+                selectObject(null);
+            }
+        }
+
+        function selectObject(object) {
+            selectedObject = object;
+            
+            // Update List UI
+            document.querySelectorAll('.list-item').forEach(el => el.classList.remove('selected'));
+            
+            if (object) {
+                transformControls.attach(object);
+                const listEl = document.getElementById(`list-${object.userData.id}`);
+                if (listEl) listEl.classList.add('selected');
+                
+                // Show inspector
+                dom.inspectorEmpty.style.display = 'none';
+                dom.inspectorForm.style.display = 'block';
+                dom.propName.innerText = object.userData.name || 'Object';
+                
+                updateInspectorFromObject();
+            } else {
+                transformControls.detach();
+                dom.inspectorEmpty.style.display = 'block';
+                dom.inspectorForm.style.display = 'none';
+            }
+        }
+
+        function addToList(object, name, isSystem = false) {
+            const id = object.userData.id || 'system_player';
+            const el = document.createElement('div');
+            el.className = 'list-item';
+            el.id = `list-${id}`;
+            
+            // Icon
+            const icon = isSystem ? `<svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>` 
+                                  : `<svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>`;
+            
+            el.innerHTML = `${icon} <span class="truncate">${name}</span>`;
+            
+            el.addEventListener('click', () => {
+                if (!isSystem) {
+                    selectObject(object);
+                    // Focus camera on object
+                    if (appMode === 'edit') {
+                        const box = new THREE.Box3().setFromObject(object);
+                        const center = box.getCenter(new THREE.Vector3());
+                        orbitControls.target.copy(center);
+                    }
+                }
+            });
+            dom.objList.appendChild(el);
+        }
+
+        let isUpdatingInput = false;
+
+        function updateInspectorFromObject() {
+            if (!selectedObject || isUpdatingInput) return;
+            isUpdatingInput = true;
+            
+            const p = selectedObject.position;
+            const r = selectedObject.rotation;
+            const s = selectedObject.scale;
+
+            dom.px.value = p.x.toFixed(2); dom.py.value = p.y.toFixed(2); dom.pz.value = p.z.toFixed(2);
+            // Convert to degrees for UI
+            dom.rx.value = THREE.MathUtils.radToDeg(r.x).toFixed(1); 
+            dom.ry.value = THREE.MathUtils.radToDeg(r.y).toFixed(1); 
+            dom.rz.value = THREE.MathUtils.radToDeg(r.z).toFixed(1);
+            
+            dom.sx.value = s.x.toFixed(2); dom.sy.value = s.y.toFixed(2); dom.sz.value = s.z.toFixed(2);
+            
+            isUpdatingInput = false;
+        }
+
+        // Add event listeners to input fields to update object
+        const inputs = [dom.px, dom.py, dom.pz, dom.rx, dom.ry, dom.rz, dom.sx, dom.sy, dom.sz];
+        inputs.forEach(input => {
+            input.addEventListener('change', function() {
+                if (!selectedObject) return;
+                isUpdatingInput = true; // prevent circular update
+
+                if (this.id.startsWith('pos')) {
+                    selectedObject.position.set(parseFloat(dom.px.value), parseFloat(dom.py.value), parseFloat(dom.pz.value));
+                } else if (this.id.startsWith('rot')) {
+                    selectedObject.rotation.set(
+                        THREE.MathUtils.degToRad(parseFloat(dom.rx.value)),
+                        THREE.MathUtils.degToRad(parseFloat(dom.ry.value)),
+                        THREE.MathUtils.degToRad(parseFloat(dom.rz.value))
+                    );
+                } else if (this.id.startsWith('scl')) {
+                    let val = parseFloat(this.value);
+                    if (dom.lockScl.checked) {
+                        // Apply uniform scale
+                        selectedObject.scale.set(val, val, val);
+                        dom.sx.value = val.toFixed(2); dom.sy.value = val.toFixed(2); dom.sz.value = val.toFixed(2);
+                    } else {
+                        selectedObject.scale.set(parseFloat(dom.sx.value), parseFloat(dom.sy.value), parseFloat(dom.sz.value));
+                    }
+                }
+                isUpdatingInput = false;
+            });
+        });
+
+        // Delete Object
+        document.getElementById('btn-delete-obj').addEventListener('click', () => {
+            if (!selectedObject) return;
+            
+            transformControls.detach();
+            scene.remove(selectedObject);
+            
+            // Remove from arrays
+            const index = importedObjects.indexOf(selectedObject);
+            if(index > -1) importedObjects.splice(index, 1);
+            
+            const colIndex = collidableObjects.indexOf(selectedObject);
+            if(colIndex > -1) collidableObjects.splice(colIndex, 1);
+            
+            // Remove from list
+            const listEl = document.getElementById(`list-${selectedObject.userData.id}`);
+            if(listEl) listEl.remove();
+            
+            selectObject(null);
+        });
+
+        function setupUI() {
+            // Transform Tool buttons
+            const setTool = (tool, btn) => {
+                transformControls.setMode(tool);
+                [dom.btnT, dom.btnR, dom.btnS].forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            };
+            dom.btnT.addEventListener('click', () => setTool('translate', dom.btnT));
+            dom.btnR.addEventListener('click', () => setTool('rotate', dom.btnR));
+            dom.btnS.addEventListener('click', () => setTool('scale', dom.btnS));
+
+            // View Modes (3rd, 1st Toggle)
+            const setCamMode = (mode) => {
+                playCamMode = mode;
+                dom.btn3rd.classList.toggle('active', mode === '3rd');
+                dom.btn1st.classList.toggle('active', mode === '1st');
+                
+                if(playerModel) {
+                    playerModel.visible = (mode !== '1st');
+                }
+                dom.crosshair.style.display = (mode !== '3rd' && appMode === 'play') ? 'block' : 'none';
+            };
+            dom.btn3rd.addEventListener('click', () => setCamMode('3rd'));
+            dom.btn1st.addEventListener('click', () => setCamMode('1st'));
+
+            // Fly Mode Toggle
+            dom.btnFly.addEventListener('click', () => {
+                isFlyMode = !isFlyMode;
+                dom.btnFly.classList.toggle('active', isFlyMode);
+                dom.btnFly.innerText = isFlyMode ? "플라이: ON" : "플라이: OFF";
+                // 떨어질 때 자연스럽도록 낙하 속도 초기화
+                if (!isFlyMode) playerVelocity.y = 0; 
+            });
+
+            // App Mode Switch (Edit vs Play)
+            const switchAppMode = (mode) => {
+                appMode = mode;
+                if (mode === 'edit') {
+                    dom.btnModeEdit.classList.add('active');
+                    dom.btnModePlay.classList.remove('active');
+                    dom.instEdit.style.display = 'inline';
+                    dom.instPlay.style.display = 'none';
+                    dom.crosshair.style.display = 'none';
+                    
+                    document.exitPointerLock();
+                    
+                    // Restore orbit controls
+                    orbitControls.enabled = true;
+                    // Position orbit camera nicely based on player position
+                    orbitControls.target.copy(playerContainer.position).add(new THREE.Vector3(0,1,0));
+                    camera.position.copy(playerContainer.position).add(new THREE.Vector3(8, 8, 12)); // 거리를 좀 더 멀리 뺌
+                    
+                } else if (mode === 'play') {
+                    dom.btnModePlay.classList.add('active');
+                    dom.btnModeEdit.classList.remove('active');
+                    dom.instEdit.style.display = 'none';
+                    dom.instPlay.style.display = 'inline';
+                    
+                    if(playCamMode !== '3rd') dom.crosshair.style.display = 'block';
+                    
+                    selectObject(null); // Deselect
+                    orbitControls.enabled = false;
+                    
+                    // Reset play camera angles based on current orbit angle to avoid snap
+                    yaw = Math.atan2(camera.position.x - playerContainer.position.x, camera.position.z - playerContainer.position.z);
+                    pitch = 0;
+                    playOrbitYaw = 0; playOrbitPitch = 0;
+                }
+            };
+            dom.btnModeEdit.addEventListener('click', () => switchAppMode('edit'));
+            dom.btnModePlay.addEventListener('click', () => switchAppMode('play'));
+            
+            // Default Play mode config
+            setCamMode('3rd', dom.btn3rd);
+        }
+
+        function setupInputListeners() {
+            document.addEventListener('keydown', (e) => {
+                if (document.activeElement.tagName === 'INPUT') return;
+                const k = e.key.toLowerCase();
+                if (keys.hasOwnProperty(k)) keys[k] = true;
+                if (e.key === 'Shift') keys.shift = true;
+                if (e.code === 'Space') keys.space = true;
+                
+                if (e.key === 'Escape' && appMode === 'play') {
+                    document.getElementById('btn-mode-select').click(); // Switch to edit mode
+                }
+            });
+            document.addEventListener('keyup', (e) => {
+                const k = e.key.toLowerCase();
+                if (keys.hasOwnProperty(k)) keys[k] = false;
+                if (e.key === 'Shift') keys.shift = false;
+                if (e.code === 'Space') keys.space = false;
+            });
+
+            // Pointer Lock for Play Mode
+            dom.container.addEventListener('mousedown', (e) => {
+                if (appMode !== 'play') return;
+                
+                if (e.button === 0) { // Left click locks pointer
+                    dom.container.requestPointerLock();
+                } else if (e.button === 2) { // Right click for orbit in 3rd person
+                    isRightMouseDownPlay = true;
+                    if (!isPointerLocked) dom.container.requestPointerLock();
+                }
+            });
+
+            document.addEventListener('mouseup', (e) => {
+                if (e.button === 2) isRightMouseDownPlay = false;
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                isPointerLocked = document.pointerLockElement === dom.container;
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (appMode !== 'play' || !isPointerLocked) return;
+                
+                const moveX = e.movementX || 0;
+                const moveY = e.movementY || 0;
+
+                if (playCamMode === '3rd' && isRightMouseDownPlay) {
+                    // Orbit camera around character
+                    playOrbitYaw -= moveX * 0.005;
+                    playOrbitPitch -= moveY * 0.005;
+                    playOrbitPitch = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, playOrbitPitch));
+                } else {
+                    // Standard look
+                    yaw -= moveX * 0.002;
+                    pitch -= moveY * 0.002;
+                    pitch = Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, pitch));
+                    
+                    // Reset orbit
+                    playOrbitYaw = THREE.MathUtils.lerp(playOrbitYaw, 0, 0.1);
+                    playOrbitPitch = THREE.MathUtils.lerp(playOrbitPitch, 0, 0.1);
+                }
+            });
+
+            // Prevent context menu
+            document.addEventListener('contextmenu', e => e.preventDefault());
+        }
+
+        function onWindowResize() {
+            camera.aspect = dom.container.clientWidth / dom.container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(dom.container.clientWidth, dom.container.clientHeight);
+        }
+
+        function checkCollisions(targetPos, direction, rayLength) {
+            if (isFlyMode) return false; 
+            
+            // Raycast from slightly above ground
+            const origin = targetPos.clone().add(new THREE.Vector3(0, 0.5, 0));
+            raycaster.set(origin, direction.clone().normalize());
+            
+            const intersects = raycaster.intersectObjects(collidableObjects, true);
+            if (intersects.length > 0 && intersects[0].distance < rayLength) {
+                // If it's ground, ignore horizontal collision
+                if(intersects[0].object.name === "Ground") return false;
+                return true;
+            }
+            return false;
+        }
+
+        function updatePlayMode(dt) {
+            let moveX = 0, moveZ = 0;
+            if (keys.w) moveZ -= 1;
+            if (keys.s) moveZ += 1;
+            if (keys.a) moveX -= 1;
+            if (keys.d) moveX += 1;
+
+            const moveVec = new THREE.Vector2(moveX, moveZ);
+            if (moveVec.lengthSq() > 1) moveVec.normalize();
+
+            const isMoving = moveVec.lengthSq() > 0.01;
+            const isRun = keys.shift;
+            
+            // Animation logic
+            if (playerModel) {
+                let targetAction = actions['Idle'];
+                if (isMoving && !isFlyMode) {
+                    targetAction = isRun ? actions['Run'] : actions['Walk'];
+                } else if (isFlyMode) {
+                    targetAction = actions['Idle']; // 공중에 떠있을 때는 달리기 모션을 끔
+                }
+                
+                if (activeAction !== targetAction && targetAction) {
+                    if (activeAction) activeAction.fadeOut(0.2);
+                    activeAction = targetAction;
+                    activeAction.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.2).play();
+                }
+            }
+
+            const baseSpeed = isFlyMode ? 15.0 : 5.0;
+            const speed = (isRun ? baseSpeed * 2.5 : baseSpeed) * dt;
+
+            const forward = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, yaw, 0));
+            const right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, yaw, 0));
+            const moveDir = new THREE.Vector3().addScaledVector(forward, -moveVec.y).addScaledVector(right, moveVec.x);
+
+            if (isFlyMode) {
+                // Fly Mode Logic
+                // 1인칭일 때는 쳐다보는 방향으로 날아가고, 3인칭일 때는 수평으로 이동
+                let flyForward = forward;
+                if (playCamMode === '1st') {
+                    flyForward = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0));
+                }
+                
+                if (moveVec.y !== 0) playerContainer.position.addScaledVector(flyForward, -moveVec.y * speed);
+                if (moveVec.x !== 0) playerContainer.position.addScaledVector(right, moveVec.x * speed);
+                
+                if (keys.space) playerContainer.position.y += speed;
+                if (keys.c) playerContainer.position.y -= speed;
+
+                // 3인칭 비행 중 캐릭터 방향 동기화
+                if (playerModel && playCamMode === '3rd') {
+                    let targetAngle = yaw + Math.PI; 
+                    let diff = targetAngle - playerModel.rotation.y;
+                    while(diff < -Math.PI) diff += Math.PI * 2;
+                    while(diff > Math.PI) diff -= Math.PI * 2;
+                    playerModel.rotation.y += diff * 10 * dt;
+                }
+            } else {
+                // Walk Mode Logic
+                // Gravity & Floor
+                playerVelocity.y -= 30.0 * dt; 
+                
+                const origin = playerContainer.position.clone().add(new THREE.Vector3(0, 1, 0));
+                raycaster.set(origin, new THREE.Vector3(0, -1, 0));
+                const floorIntersects = raycaster.intersectObjects(collidableObjects, true);
+
+                if (floorIntersects.length > 0 && floorIntersects[0].distance < 1.05) {
+                    playerVelocity.y = Math.max(0, playerVelocity.y);
+                    playerContainer.position.y = floorIntersects[0].point.y;
+                    isGrounded = true;
+                    if (keys.space) playerVelocity.y = 10.0;
+                } else {
+                    isGrounded = false;
+                }
+                playerContainer.position.y += playerVelocity.y * dt;
+
+                // Horizontal movement with collision
+                if (isMoving) {
+                    const stepX = new THREE.Vector3(moveDir.x, 0, 0).normalize();
+                    if (Math.abs(moveDir.x) > 0.01 && !checkCollisions(playerContainer.position, stepX, 0.4)) {
+                        playerContainer.position.x += moveDir.x * speed;
+                    }
+                    const stepZ = new THREE.Vector3(0, 0, moveDir.z).normalize();
+                    if (Math.abs(moveDir.z) > 0.01 && !checkCollisions(playerContainer.position, stepZ, 0.4)) {
+                        playerContainer.position.z += moveDir.z * speed;
+                    }
+
+                    // Rotate Avatar to face movement
+                    if (playerModel && playCamMode === '3rd') {
+                        const targetAngle = Math.atan2(moveDir.x, moveDir.z);
+                        let diff = targetAngle - playerModel.rotation.y;
+                        while(diff < -Math.PI) diff += Math.PI * 2;
+                        while(diff > Math.PI) diff -= Math.PI * 2;
+                        playerModel.rotation.y += diff * 10 * dt;
+
+                        // Auto-center orbit
+                        playOrbitYaw = THREE.MathUtils.lerp(playOrbitYaw, 0, dt * 5);
+                        playOrbitPitch = THREE.MathUtils.lerp(playOrbitPitch, 0, dt * 5);
+                    }
+                }
+            }
+
+            // Camera Positioning
+            if (playCamMode === '1st') {
+                camera.position.copy(playerContainer.position).add(new THREE.Vector3(0, 1.6, 0));
+                const camQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+                camera.quaternion.copy(camQuat);
+            } else if (playCamMode === '3rd') {
+                const baseQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+                const orbitQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(playOrbitPitch, playOrbitYaw, 0, 'YXZ'));
+                const finalQuat = new THREE.Quaternion().multiplyQuaternions(baseQuat, orbitQuat);
+
+                const targetPt = playerContainer.position.clone().add(new THREE.Vector3(0, 2.0, 0)); // 카메라가 쳐다보는 타겟을 더 위로 올림
+                const backward = new THREE.Vector3(0, 0, 1).applyQuaternion(finalQuat);
+                
+                // Simple camera collision (don't go through walls)
+                raycaster.set(targetPt, backward);
+                const camCol = raycaster.intersectObjects(collidableObjects, true);
+                let dist = 8.0; // 3인칭 기본 카메라 거리를 4.0에서 8.0으로 대폭 증가
+                if(camCol.length > 0 && camCol[0].distance < dist) {
+                    dist = Math.max(0.5, camCol[0].distance - 0.2);
+                }
+
+                camera.position.copy(targetPt).addScaledVector(backward, dist);
+                camera.lookAt(targetPt);
+            }
+        }
+
+        function animate() {
+            renderer.setAnimationLoop(render);
+        }
+
+        function render() {
+            const dt = Math.min(clock.getDelta(), 0.1);
+            if (mixer) mixer.update(dt);
+
+            if (appMode === 'edit') {
+                orbitControls.update();
+                // Keep transform controls updated if object moves externally
+                if(selectedObject && !transformControls.dragging) {
+                    updateInspectorFromObject();
+                }
+            } else if (appMode === 'play') {
+                updatePlayMode(dt);
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
